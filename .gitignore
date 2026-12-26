@@ -8,5 +8,7 @@ data/
 .secret.key
 .env
 .env.*
+!.env.example
 .vercel/
+.vercel
 .DS_Store
