@@ -1,0 +1,13 @@
+services:
+  gemini-gateway:
+    build: .
+    container_name: gemini-api-gateway
+    ports:
+      - "${PORT:-8000}:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin123}
+      - DATA_DIR=/app/data
+      - TZ=America/Los_Angeles
+    restart: unless-stopped

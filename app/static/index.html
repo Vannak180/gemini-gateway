@@ -1,0 +1,1573 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gemini API Auto-Switcher Gateway</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Kantumruy+Pro:wght@300;400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Kantumruy Pro"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+          colors: {
+            bg: '#070b14',
+            surface: '#0d1424',
+            card: '#111a2e',
+            border: '#1e293b',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      background-color: #070b14;
+      color: #e2e8f0;
+      font-family: 'Kantumruy Pro', system-ui, sans-serif;
+    }
+    .font-mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0d1424;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
+  <!-- Toast Notification -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Login Overlay -->
+  <div id="login-screen" class="fixed inset-0 z-40 flex items-center justify-center bg-bg/95 backdrop-blur-md p-4">
+    <div class="w-full max-w-md rounded-2xl border border-slate-800 bg-card p-8 shadow-2xl shadow-black/60">
+      <div class="flex items-center gap-3 mb-6">
+        <div class="h-11 w-11 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white font-bold text-xl shadow-lg shadow-cyan-500/20">
+          G
+        </div>
+        <div>
+          <h1 class="text-xl font-bold text-white tracking-tight">Gemini API Gateway</h1>
+          <p class="text-xs text-slate-400">Multi-Account Auto-Switcher &amp; Monitor</p>
+        </div>
+      </div>
+      <form id="login-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1.5">Admin Password</label>
+          <input
+            id="login-password"
+            type="password"
+            required
+            autocomplete="current-password"
+            placeholder="Enter dashboard password"
+            class="w-full rounded-xl border border-slate-700 bg-surface px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500"
+          />
+        </div>
+        <p id="login-error" class="hidden text-xs text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2"></p>
+        <button
+          type="submit"
+          id="login-btn"
+          class="w-full rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:from-cyan-400 hover:to-blue-500 transition shadow-lg shadow-cyan-500/20 cursor-pointer"
+        >
+          Sign In to Gateway
+        </button>
+      </form>
+      <p class="mt-4 text-[11px] text-slate-500 text-center">
+        Configured via <span class="font-mono text-slate-400">ADMIN_PASSWORD</span> env var on first boot.
+      </p>
+    </div>
+  </div>
+
+  <!-- Main Dashboard -->
+  <div id="dashboard-app" class="hidden max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Header -->
+    <header class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-800/80">
+      <div class="flex items-center gap-3.5">
+        <div class="h-11 w-11 rounded-xl bg-gradient-to-br from-cyan-500 via-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-xl shadow-lg shadow-cyan-500/20 shrink-0">
+          ⚡
+        </div>
+        <div>
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <h1 class="text-xl sm:text-2xl font-bold text-white tracking-tight">
+              Gemini Auto-Switcher Gateway
+            </h1>
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
+              <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              Live • 2s Poll
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 mt-0.5">
+            Zero-Hardcode Multi-Key Failover Pool • OpenAI &amp; Gemini Native Dual-Protocol
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="rounded-xl border border-slate-800 bg-surface px-3 py-1.5 text-xs flex items-center gap-2">
+          <span class="text-slate-400">RPD Reset (PT):</span>
+          <span id="pt-countdown" class="font-mono font-semibold text-cyan-400">--:--:--</span>
+        </div>
+        <button
+          onclick="openBackupModal()"
+          class="rounded-xl border border-slate-700 bg-card hover:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition cursor-pointer"
+        >
+          Backup / Restore
+        </button>
+        <button
+          onclick="openPasswordModal()"
+          class="rounded-xl border border-slate-700 bg-card hover:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition cursor-pointer"
+        >
+          Change Password
+        </button>
+        <button
+          onclick="logout()"
+          class="rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-300 transition cursor-pointer"
+        >
+          Logout
+        </button>
+      </div>
+    </header>
+
+    <!-- Top Endpoints & KPI Cards -->
+    <section class="space-y-4">
+      <!-- Copyable Base Endpoints -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="rounded-2xl border border-slate-800 bg-card p-4 flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="text-xs font-semibold uppercase tracking-wider text-cyan-400">OpenAI / n8n Base URL</span>
+              <span class="text-[10px] rounded bg-cyan-500/10 border border-cyan-500/20 text-cyan-300 px-1.5 py-0.5">/chat/completions</span>
+            </div>
+            <p id="endpoint-openai" class="font-mono text-sm text-white truncate"></p>
+          </div>
+          <button
+            onclick="copyText(document.getElementById('endpoint-openai').textContent, 'OpenAI Base URL')"
+            class="shrink-0 rounded-lg border border-slate-700 bg-surface hover:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition cursor-pointer"
+          >
+            Copy
+          </button>
+        </div>
+
+        <div class="rounded-2xl border border-slate-800 bg-card p-4 flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 mb-1">
+              <span class="text-xs font-semibold uppercase tracking-wider text-violet-400">Gemini Native Base URL</span>
+              <span class="text-[10px] rounded bg-violet-500/10 border border-violet-500/20 text-violet-300 px-1.5 py-0.5">:generateContent</span>
+            </div>
+            <p id="endpoint-gemini" class="font-mono text-sm text-white truncate"></p>
+          </div>
+          <button
+            onclick="copyText(document.getElementById('endpoint-gemini').textContent, 'Gemini Native Base URL')"
+            class="shrink-0 rounded-lg border border-slate-700 bg-surface hover:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition cursor-pointer"
+          >
+            Copy
+          </button>
+        </div>
+      </div>
+
+      <!-- 4 KPI Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="rounded-2xl border border-slate-800 bg-card p-5">
+          <p class="text-xs font-medium text-slate-400">Active / Total Keys</p>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="kpi-active-keys" class="font-mono text-2xl sm:text-3xl font-bold text-emerald-400">0</span>
+            <span class="font-mono text-sm text-slate-500">/ <span id="kpi-total-keys">0</span></span>
+          </div>
+          <p id="kpi-ready-sub" class="mt-1 text-[11px] text-slate-400">0 ready right now</p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-800 bg-card p-5">
+          <p class="text-xs font-medium text-slate-400">Real-Time RPM (Last 60s)</p>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="kpi-rpm" class="font-mono text-2xl sm:text-3xl font-bold text-cyan-400">0</span>
+            <span class="text-xs text-slate-500">req/min</span>
+          </div>
+          <p class="mt-1 text-[11px] text-slate-400">Rolling 60-second throughput</p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-800 bg-card p-5">
+          <p class="text-xs font-medium text-slate-400">Total Requests Today</p>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="kpi-today-requests" class="font-mono text-2xl sm:text-3xl font-bold text-white">0</span>
+            <span class="text-xs text-slate-500">RPD used</span>
+          </div>
+          <p class="mt-1 text-[11px] text-slate-400">Resets 00:00 America/Los_Angeles</p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-800 bg-card p-5">
+          <p class="text-xs font-medium text-slate-400">429 Auto-Switches Saved</p>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="kpi-auto-switches" class="font-mono text-2xl sm:text-3xl font-bold text-amber-400">0</span>
+            <span class="text-xs text-slate-500">failovers</span>
+          </div>
+          <p class="mt-1 text-[11px] text-slate-400">Zero-downtime key rotations</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Real-Time Traffic Chart -->
+    <section class="rounded-2xl border border-slate-800 bg-card p-5">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-base font-semibold text-white">Real-Time Traffic &amp; Auto-Switch Monitor</h2>
+          <p class="text-xs text-slate-400">10-second interval buckets over the last 2 minutes</p>
+        </div>
+        <div class="flex items-center gap-4 text-xs">
+          <span class="flex items-center gap-1.5 text-emerald-400">
+            <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span> 200 OK Requests
+          </span>
+          <span class="flex items-center gap-1.5 text-amber-400">
+            <span class="h-2.5 w-2.5 rounded-full bg-amber-400"></span> 429 Auto-Switches
+          </span>
+        </div>
+      </div>
+      <div class="h-56 w-full">
+        <canvas id="trafficChart"></canvas>
+      </div>
+    </section>
+
+    <!-- One-by-One API Key Vault -->
+    <section class="rounded-2xl border border-slate-800 bg-card p-5 space-y-4">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-white">API Key Vault (Encrypted at Rest • Fernet AES)</h2>
+          <p class="text-xs text-slate-400">
+            Keys are verified against Google's API before saving. Model-specific cooldowns isolate 429s per model.
+          </p>
+        </div>
+      </div>
+
+      <!-- Quick-Add Form -->
+      <form id="add-key-form" class="grid grid-cols-1 md:grid-cols-12 gap-3 bg-surface p-4 rounded-xl border border-slate-800">
+        <div class="md:col-span-4">
+          <label class="block text-[11px] font-medium text-slate-400 mb-1">Account / Project Label</label>
+          <input
+            id="key-label"
+            type="text"
+            required
+            placeholder="e.g. Account-1 (Personal Gmail)"
+            class="w-full rounded-lg border border-slate-700 bg-card px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+          />
+        </div>
+        <div class="md:col-span-6">
+          <label class="block text-[11px] font-medium text-slate-400 mb-1">Gemini API Key</label>
+          <input
+            id="key-secret"
+            type="password"
+            required
+            placeholder="AIzaSy..."
+            class="w-full rounded-lg border border-slate-700 bg-card px-3 py-2 text-sm font-mono text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+          />
+        </div>
+        <div class="md:col-span-2 flex items-end">
+          <button
+            type="submit"
+            id="add-key-btn"
+            class="w-full rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold px-4 py-2 text-sm transition cursor-pointer"
+          >
+            Verify &amp; Add
+          </button>
+        </div>
+      </form>
+
+      <!-- Keys Table -->
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+              <th class="py-3 px-3">Account Label</th>
+              <th class="py-3 px-3">Masked Key</th>
+              <th class="py-3 px-3">Status / Model Cooldowns</th>
+              <th class="py-3 px-3 w-48">Today RPD</th>
+              <th class="py-3 px-3">Total / OK / 429</th>
+              <th class="py-3 px-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="keys-tbody" class="divide-y divide-slate-800/70 text-sm">
+            <tr>
+              <td colspan="6" class="py-6 text-center text-slate-500 text-xs">Loading keys...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Free Tier Models & Khmer Use-Case Advisor -->
+    <section class="rounded-2xl border border-slate-800 bg-card p-5 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <h2 class="text-base font-semibold text-white">Free Tier Models &amp; Khmer Use-Case Advisor</h2>
+            <span id="models-pool-multiplier" class="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/10 border border-cyan-500/30 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-cyan-300">
+              Active Vault Keys: 0 (×0 Pool Sum)
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">
+            Dynamic Rate Limits (<span class="font-mono text-slate-300">RPM / TPM / RPD</span>) automatically sum across all active keys in your API Key Vault. Click Edit to customize quotas or Khmer notes.
+          </p>
+        </div>
+        <div class="flex items-center gap-2.5">
+          <button
+            id="sync-models-btn"
+            onclick="syncModelsFromGoogle()"
+            class="rounded-xl border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 px-3.5 py-2 text-xs font-semibold text-cyan-300 transition cursor-pointer"
+          >
+            ↻ Sync Models from Google
+          </button>
+          <button
+            onclick="openModelModal(null)"
+            class="rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3.5 py-2 text-xs font-semibold text-white transition cursor-pointer"
+          >
+            + Add Model
+          </button>
+        </div>
+      </div>
+
+      <div id="models-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </section>
+
+    <!-- Virtual Project Keys & Gateway Settings -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Virtual Project Keys -->
+      <div class="lg:col-span-7 rounded-2xl border border-slate-800 bg-card p-5 space-y-4">
+        <div>
+          <h2 class="text-base font-semibold text-white">Virtual Project Keys</h2>
+          <p class="text-xs text-slate-400">
+            Issue isolated <span class="font-mono text-cyan-400">sk-gw-...</span> keys per app or n8n workflow to track project usage.
+          </p>
+        </div>
+
+        <form id="add-vk-form" class="flex flex-col sm:flex-row gap-2.5">
+          <input
+            id="vk-project-name"
+            type="text"
+            required
+            placeholder="Project / workflow name (e.g. telegram-ai)"
+            class="flex-1 rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            class="rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-semibold px-4 py-2 text-sm transition cursor-pointer"
+          >
+            + Create Virtual Key
+          </button>
+        </form>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                <th class="py-2.5 px-2">Project</th>
+                <th class="py-2.5 px-2">Virtual Key</th>
+                <th class="py-2.5 px-2">Today / Total</th>
+                <th class="py-2.5 px-2">Status</th>
+                <th class="py-2.5 px-2 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="vkeys-tbody" class="divide-y divide-slate-800/70 text-xs"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Gateway Routing Settings -->
+      <div class="lg:col-span-5 rounded-2xl border border-slate-800 bg-card p-5 space-y-4">
+        <div>
+          <h2 class="text-base font-semibold text-white">Gateway Routing Settings</h2>
+          <p class="text-xs text-slate-400">
+            Configure key selection strategy, model cooldown window, and failover retry depth.
+          </p>
+        </div>
+
+        <form id="settings-form" class="space-y-4">
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">Routing Strategy</label>
+            <select
+              id="setting-strategy"
+              class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+            >
+              <option value="round_robin">Round Robin (Evenly distribute load)</option>
+              <option value="least_used">Least Used (Lowest today requests first)</option>
+              <option value="fill_first">Fill First (Exhaust key 1 before switching)</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1.5">Cooldown Seconds (429/503)</label>
+              <input
+                id="setting-cooldown"
+                type="number"
+                min="1"
+                max="3600"
+                required
+                class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm font-mono text-white focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1.5">Max Retries per Request</label>
+              <input
+                id="setting-retries"
+                type="number"
+                min="1"
+                max="50"
+                required
+                class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm font-mono text-white focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            class="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-4 py-2.5 text-sm transition cursor-pointer"
+          >
+            Save Routing Settings
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Live Request Inspector -->
+    <section class="rounded-2xl border border-slate-800 bg-card p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-semibold text-white">Live Request Inspector (Last 50 Requests)</h2>
+          <p class="text-xs text-slate-400">Real-time request feed with protocol, latency, and failover trace.</p>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+              <th class="py-2.5 px-2.5">Timestamp</th>
+              <th class="py-2.5 px-2.5">Project</th>
+              <th class="py-2.5 px-2.5">Protocol</th>
+              <th class="py-2.5 px-2.5">Account Used</th>
+              <th class="py-2.5 px-2.5">Model</th>
+              <th class="py-2.5 px-2.5">Status</th>
+              <th class="py-2.5 px-2.5">Latency</th>
+              <th class="py-2.5 px-2.5">Failover Trace</th>
+            </tr>
+          </thead>
+          <tbody id="logs-tbody" class="divide-y divide-slate-800/70 text-xs">
+            <tr>
+              <td colspan="8" class="py-6 text-center text-slate-500">No requests recorded yet.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- Edit / Add Model Modal -->
+  <div id="model-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-lg rounded-2xl border border-slate-800 bg-card p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 id="model-modal-title" class="text-lg font-bold text-white">Edit Model Configuration</h3>
+        <button onclick="closeModelModal()" class="text-slate-400 hover:text-white text-xl cursor-pointer">&times;</button>
+      </div>
+
+      <form id="model-modal-form" class="space-y-3.5">
+        <input type="hidden" id="m-mode" value="edit" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Model ID</label>
+            <input
+              id="m-id"
+              type="text"
+              required
+              placeholder="gemini-2.5-flash"
+              class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm font-mono text-white focus:border-cyan-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Display Name</label>
+            <input
+              id="m-name"
+              type="text"
+              required
+              class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">RPM / Key</label>
+            <input
+              id="m-rpm"
+              type="number"
+              min="1"
+              required
+              class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm font-mono text-white focus:border-cyan-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">RPD / Key</label>
+            <input
+              id="m-rpd"
+              type="number"
+              min="1"
+              required
+              class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm font-mono text-white focus:border-cyan-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">TPM / Key</label>
+            <input
+              id="m-tpm"
+              type="number"
+              min="1000"
+              required
+              class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm font-mono text-white focus:border-cyan-500 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 items-center">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Category</label>
+            <select
+              id="m-category"
+              class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+            >
+              <option value="balanced">Balanced</option>
+              <option value="high-throughput">High-Throughput</option>
+              <option value="reasoning">Reasoning</option>
+              <option value="general">General</option>
+            </select>
+          </div>
+          <label class="flex items-center gap-2 mt-4 text-sm text-slate-200 cursor-pointer">
+            <input id="m-active" type="checkbox" class="rounded border-slate-600 bg-surface text-cyan-500" />
+            Expose in /v1/models
+          </label>
+        </div>
+
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Khmer Use-Case Recommendation (ការណែនាំជាភាសាខ្មែរ)</label>
+          <textarea
+            id="m-khmer"
+            rows="3"
+            class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+          ></textarea>
+        </div>
+
+        <div class="flex items-center justify-between pt-2">
+          <button
+            type="button"
+            id="m-delete-btn"
+            onclick="deleteCurrentModel()"
+            class="rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-3 py-2 text-xs font-medium text-rose-300 cursor-pointer"
+          >
+            Delete Model
+          </button>
+          <div class="flex gap-2">
+            <button
+              type="button"
+              onclick="closeModelModal()"
+              class="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="rounded-lg bg-cyan-500 hover:bg-cyan-400 px-4 py-2 text-xs font-semibold text-slate-950 cursor-pointer"
+            >
+              Save Model
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Backup & Restore Modal -->
+  <div id="backup-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-lg rounded-2xl border border-slate-800 bg-card p-6 shadow-2xl space-y-5">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-white">Encrypted Backup &amp; Restore</h3>
+        <button onclick="closeBackupModal()" class="text-slate-400 hover:text-white text-xl cursor-pointer">&times;</button>
+      </div>
+
+      <div class="rounded-xl border border-slate-800 bg-surface p-4 space-y-3">
+        <h4 class="text-sm font-semibold text-cyan-400">Export Configuration &amp; Encrypted Keys</h4>
+        <p class="text-xs text-slate-400">
+          Optional passphrase creates a portable backup across servers. Leave blank to encrypt with this instance's <span class="font-mono">.secret.key</span>.
+        </p>
+        <input
+          id="export-passphrase"
+          type="password"
+          placeholder="Optional export passphrase"
+          class="w-full rounded-lg border border-slate-700 bg-card px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+        />
+        <button
+          onclick="exportBackupFile()"
+          class="w-full rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold py-2 text-xs transition cursor-pointer"
+        >
+          Download Backup JSON
+        </button>
+      </div>
+
+      <form id="import-backup-form" class="rounded-xl border border-slate-800 bg-surface p-4 space-y-3">
+        <h4 class="text-sm font-semibold text-emerald-400">Restore from Backup JSON</h4>
+        <input
+          id="import-file"
+          type="file"
+          accept=".json,application/json"
+          required
+          class="w-full text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-700 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-white hover:file:bg-slate-600"
+        />
+        <input
+          id="import-passphrase"
+          type="password"
+          placeholder="Passphrase (if exported with one)"
+          class="w-full rounded-lg border border-slate-700 bg-card px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+        />
+        <button
+          type="submit"
+          class="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2 text-xs transition cursor-pointer"
+        >
+          Import &amp; Restore
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Change Password Modal -->
+  <div id="password-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-md rounded-2xl border border-slate-800 bg-card p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-white">Change Admin Password</h3>
+        <button onclick="closePasswordModal()" class="text-slate-400 hover:text-white text-xl cursor-pointer">&times;</button>
+      </div>
+      <form id="password-form" class="space-y-3">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Current Password</label>
+          <input
+            id="pw-current"
+            type="password"
+            required
+            class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+          />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">New Password (min 4 chars)</label>
+          <input
+            id="pw-new"
+            type="password"
+            minlength="4"
+            required
+            class="w-full rounded-lg border border-slate-700 bg-surface px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+          />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onclick="closePasswordModal()"
+            class="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            class="rounded-lg bg-cyan-500 hover:bg-cyan-400 px-4 py-2 text-xs font-semibold text-slate-950 cursor-pointer"
+          >
+            Update Password
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    let pollTimer = null;
+    let trafficChart = null;
+    let latestModels = [];
+    let settingsInitialized = false;
+    const revealedVKeys = new Set();
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        success: 'border-emerald-500/40 bg-emerald-950/90 text-emerald-200',
+        error: 'border-rose-500/40 bg-rose-950/90 text-rose-200',
+        info: 'border-cyan-500/40 bg-slate-900/95 text-cyan-200',
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto rounded-xl border px-4 py-2.5 text-xs font-medium shadow-xl backdrop-blur ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.remove();
+      }, 3600);
+    }
+
+    async function copyText(text, label = 'Value') {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(`${label} copied to clipboard`, 'success');
+      } catch {
+        showToast('Clipboard copy failed', 'error');
+      }
+    }
+
+    function formatDuration(sec) {
+      const h = String(Math.floor(sec / 3600)).padStart(2, '0');
+      const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      return `${h}:${m}:${s}`;
+    }
+
+    function formatCompactNumber(num) {
+      const n = Number(num || 0);
+      if (n >= 1_000_000) {
+        const val = n / 1_000_000;
+        return `${Number.isInteger(val) ? val : val.toFixed(2).replace(/\.?0+$/, '')}M`;
+      }
+      if (n >= 1_000) {
+        const val = n / 1_000;
+        return `${Number.isInteger(val) ? val : val.toFixed(1).replace(/\.0$/, '')}K`;
+      }
+      return n.toLocaleString();
+    }
+
+    async function apiFetch(url, options = {}) {
+      const res = await fetch(url, {
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        ...options,
+      });
+      if (res.status === 401 && !url.includes('/auth/login')) {
+        handleUnauthenticated();
+        throw new Error('Unauthorized');
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || data.message || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function handleUnauthenticated() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      settingsInitialized = false;
+      document.getElementById('dashboard-app').classList.add('hidden');
+      document.getElementById('login-screen').classList.remove('hidden');
+    }
+
+    function showDashboard() {
+      document.getElementById('login-screen').classList.add('hidden');
+      document.getElementById('dashboard-app').classList.remove('hidden');
+      const origin = window.location.origin;
+      document.getElementById('endpoint-openai').textContent = `${origin}/v1`;
+      document.getElementById('endpoint-gemini').textContent = `${origin}/v1beta`;
+      initChart();
+      fetchStats();
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(fetchStats, 2000);
+    }
+
+    // ------------------------------------------------------------------
+    // Authentication
+    // ------------------------------------------------------------------
+    async function checkAuth() {
+      try {
+        const res = await fetch('/api/admin/auth/status', { credentials: 'same-origin' });
+        const data = await res.json();
+        if (data.authenticated) {
+          showDashboard();
+        } else {
+          handleUnauthenticated();
+        }
+      } catch {
+        handleUnauthenticated();
+      }
+    }
+
+    document.getElementById('login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pw = document.getElementById('login-password').value;
+      const errEl = document.getElementById('login-error');
+      errEl.classList.add('hidden');
+      try {
+        await apiFetch('/api/admin/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ password: pw }),
+        });
+        document.getElementById('login-password').value = '';
+        showDashboard();
+      } catch (err) {
+        errEl.textContent = err.message || 'Invalid password';
+        errEl.classList.remove('hidden');
+      }
+    });
+
+    async function logout() {
+      await fetch('/api/admin/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      handleUnauthenticated();
+    }
+
+    // ------------------------------------------------------------------
+    // Chart.js Initialization & Update
+    // ------------------------------------------------------------------
+    function initChart() {
+      if (trafficChart) return;
+      const ctx = document.getElementById('trafficChart').getContext('2d');
+      trafficChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            {
+              label: '200 OK',
+              data: [],
+              borderColor: '#34d399',
+              backgroundColor: 'rgba(52, 211, 153, 0.12)',
+              borderWidth: 2,
+              tension: 0.35,
+              fill: true,
+              pointRadius: 2.5,
+            },
+            {
+              label: '429 Auto-Switches',
+              data: [],
+              borderColor: '#fbbf24',
+              backgroundColor: 'rgba(251, 191, 36, 0.1)',
+              borderWidth: 2,
+              tension: 0.35,
+              fill: true,
+              pointRadius: 2.5,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { display: false } },
+          scales: {
+            x: {
+              grid: { color: 'rgba(148, 163, 184, 0.08)' },
+              ticks: { color: '#94a3b8', font: { family: 'JetBrains Mono', size: 10 } },
+            },
+            y: {
+              beginAtZero: true,
+              suggestedMax: 5,
+              grid: { color: 'rgba(148, 163, 184, 0.08)' },
+              ticks: {
+                color: '#94a3b8',
+                precision: 0,
+                font: { family: 'JetBrains Mono', size: 10 },
+              },
+            },
+          },
+        },
+      });
+    }
+
+    // ------------------------------------------------------------------
+    // Dashboard Polling & Rendering
+    // ------------------------------------------------------------------
+    async function fetchStats() {
+      try {
+        const data = await apiFetch('/api/admin/stats');
+        renderDashboard(data);
+      } catch (err) {
+        if (err.message !== 'Unauthorized') {
+          console.error(err);
+        }
+      }
+    }
+
+    function renderDashboard(data) {
+      // KPIs
+      document.getElementById('kpi-active-keys').textContent = data.kpis.active_keys;
+      document.getElementById('kpi-total-keys').textContent = data.kpis.total_keys;
+      document.getElementById('kpi-ready-sub').textContent = `${data.kpis.ready_keys_now} ready right now`;
+      document.getElementById('kpi-rpm').textContent = data.kpis.realtime_rpm;
+      document.getElementById('kpi-today-requests').textContent = data.kpis.today_requests.toLocaleString();
+      document.getElementById('kpi-auto-switches').textContent = data.kpis.auto_switches_saved.toLocaleString();
+
+      // Pacific countdown
+      document.getElementById('pt-countdown').textContent = formatDuration(
+        data.pacific_time?.seconds_until_reset || 0
+      );
+
+      // Chart
+      if (trafficChart && Array.isArray(data.traffic_series)) {
+        trafficChart.data.labels = data.traffic_series.map((b) => b.label);
+        trafficChart.data.datasets[0].data = data.traffic_series.map((b) => b.ok_200);
+        trafficChart.data.datasets[1].data = data.traffic_series.map((b) => b.switches_429);
+        trafficChart.update('none');
+      }
+
+      // Settings (populate only once on initial load so typing isn't clobbered)
+      if (!settingsInitialized && data.settings) {
+        document.getElementById('setting-strategy').value = data.settings.routing_strategy;
+        document.getElementById('setting-cooldown').value = data.settings.cooldown_seconds;
+        document.getElementById('setting-retries').value = data.settings.max_retries;
+        settingsInitialized = true;
+      }
+
+      // Render API Key Vault
+      const maxModelRpd = data.models.length
+        ? Math.max(...data.models.map((m) => m.rpd_limit || 250))
+        : 250;
+      renderKeysTable(data.keys || [], maxModelRpd);
+
+      // Render Models Catalog
+      latestModels = data.models || [];
+      const activePoolKeys = Number(data.kpis?.active_keys || 0);
+      document.getElementById('models-pool-multiplier').textContent =
+        `Active Vault Keys: ${activePoolKeys} (×${activePoolKeys} Pool Sum)`;
+      renderModelsGrid(latestModels, activePoolKeys);
+
+      // Render Virtual Keys
+      renderVirtualKeys(data.virtual_keys || []);
+
+      // Render Live Request Inspector
+      renderLogsTable(data.recent_logs || []);
+    }
+
+    function renderKeysTable(keys, referenceRpd) {
+      const tbody = document.getElementById('keys-tbody');
+      if (!keys.length) {
+        tbody.innerHTML =
+          '<tr><td colspan="6" class="py-6 text-center text-slate-500 text-xs">No Gemini API keys added yet. Use the form above to verify and add your first key.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = keys
+        .map((k) => {
+          let statusHtml = '';
+          if (k.status === 'quarantined') {
+            statusHtml = `<span class="inline-flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/30 px-2.5 py-0.5 text-xs font-medium text-rose-300" title="${escapeHtml(k.last_error || '')}">Quarantined</span>`;
+          } else if (k.status === 'disabled') {
+            statusHtml = `<span class="inline-flex items-center rounded-full bg-slate-700/60 border border-slate-600 px-2.5 py-0.5 text-xs font-medium text-slate-300">Disabled</span>`;
+          } else if (k.model_cooldowns && k.model_cooldowns.length) {
+            const cdBadges = k.model_cooldowns
+              .map(
+                (cd) =>
+                  `<span class="inline-flex items-center rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] font-mono text-amber-300">Cooldown ${escapeHtml(cd.model_id)} [${cd.remaining_seconds}s]</span>`
+              )
+              .join(' ');
+            statusHtml = `<div class="flex flex-wrap gap-1"><span class="inline-flex items-center rounded-full bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 text-[11px] text-emerald-300">Ready (Other)</span>${cdBadges}</div>`;
+          } else {
+            statusHtml = `<span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-medium text-emerald-300">Ready</span>`;
+          }
+
+          const pct = Math.min(100, Math.round(((k.today_requests || 0) / Math.max(1, referenceRpd)) * 100));
+          const toggleLabel = k.status === 'active' ? 'Disable' : 'Enable';
+          const hasCooldowns = k.model_cooldowns && k.model_cooldowns.length > 0;
+
+          return `
+            <tr class="hover:bg-slate-800/30 transition">
+              <td class="py-3 px-3 font-medium text-white">
+                <div>${escapeHtml(k.label)}</div>
+                ${k.last_error && k.status === 'quarantined' ? `<div class="text-[10px] text-rose-400 truncate max-w-[200px]">${escapeHtml(k.last_error)}</div>` : ''}
+              </td>
+              <td class="py-3 px-3 font-mono text-xs text-cyan-300">${escapeHtml(k.masked_key)}</td>
+              <td class="py-3 px-3">${statusHtml}</td>
+              <td class="py-3 px-3">
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-300 mb-1">
+                  <span>${k.today_requests}</span>
+                  <span class="text-slate-500">${pct}%</span>
+                </div>
+                <div class="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                  <div class="h-full bg-gradient-to-r from-cyan-500 to-blue-500" style="width: ${pct}%"></div>
+                </div>
+              </td>
+              <td class="py-3 px-3 font-mono text-xs">
+                <span class="text-slate-200">${k.total_requests}</span>
+                <span class="text-slate-600">/</span>
+                <span class="text-emerald-400">${k.success_requests}</span>
+                <span class="text-slate-600">/</span>
+                <span class="text-amber-400">${k.rate_limit_hits}</span>
+              </td>
+              <td class="py-3 px-3 text-right">
+                <div class="inline-flex items-center gap-1.5">
+                  <button
+                    onclick="resetCooldown(${k.id})"
+                    class="rounded-lg border ${hasCooldowns ? 'border-amber-500/40 bg-amber-500/15 text-amber-300' : 'border-slate-700 bg-surface text-slate-400'} hover:bg-slate-800 px-2.5 py-1 text-[11px] font-medium transition cursor-pointer"
+                  >
+                    Reset Cooldown
+                  </button>
+                  <button
+                    onclick="toggleKey(${k.id})"
+                    class="rounded-lg border border-slate-700 bg-surface hover:bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition cursor-pointer"
+                  >
+                    ${toggleLabel}
+                  </button>
+                  <button
+                    onclick="deleteKey(${k.id}, '${escapeHtml(k.label)}')"
+                    class="rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-rose-300 transition cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    function renderModelsGrid(models, activeKeysCount = 0) {
+      const grid = document.getElementById('models-grid');
+      if (!models.length) {
+        grid.innerHTML =
+          '<div class="col-span-full py-6 text-center text-slate-500 text-xs">No models in catalog.</div>';
+        return;
+      }
+
+      const categoryColors = {
+        balanced: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+        'high-throughput': 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        reasoning: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+        general: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
+      };
+
+      grid.innerHTML = models
+        .map((m) => {
+          const catClass = categoryColors[m.category] || categoryColors.general;
+          const keyCount = Number(m.active_keys_count ?? activeKeysCount);
+          const perRpm = Number(m.rpm_limit || 0);
+          const perTpm = Number(m.tpm_limit || 0);
+          const perRpd = Number(m.rpd_limit || 0);
+          const poolRpm = Number(m.pool_rpm_capacity ?? keyCount * perRpm);
+          const poolTpm = Number(m.pool_tpm_capacity ?? keyCount * perTpm);
+          const poolRpd = Number(m.pool_rpd_capacity ?? keyCount * perRpd);
+          const currentRpm = Number(m.current_rpm || 0);
+          const todayUsed = Number(m.today_used || 0);
+          const rpdPct = poolRpd > 0 ? Math.min(100, Math.round((todayUsed / poolRpd) * 100)) : 0;
+
+          return `
+            <div class="rounded-xl border border-slate-800 bg-surface p-4 flex flex-col justify-between gap-3 ${m.is_active ? '' : 'opacity-60'}">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="font-mono text-sm font-bold text-white">${escapeHtml(m.model_id)}</span>
+                    <span class="rounded-full border px-2 py-0.5 text-[10px] font-medium ${catClass}">${escapeHtml(m.category)}</span>
+                    ${m.is_active ? '' : '<span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">Hidden</span>'}
+                  </div>
+                  <p class="text-xs text-slate-400 mt-0.5">${escapeHtml(m.display_name)}</p>
+                </div>
+                <button
+                  onclick="openModelModal('${escapeHtml(m.model_id)}')"
+                  class="shrink-0 rounded-lg border border-slate-700 bg-card hover:bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition cursor-pointer"
+                >
+                  Edit
+                </button>
+              </div>
+
+              <!-- Rate Limits Comparison: 1 Key vs Summed Pool -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div class="rounded-lg border border-slate-800/90 bg-card p-3 space-y-2">
+                  <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400">
+                    <span>Per-Key Rate Limits</span>
+                    <span class="font-mono text-slate-500">1 Key</span>
+                  </div>
+                  <div class="grid grid-cols-3 gap-1.5 text-center">
+                    <div class="rounded bg-surface/90 border border-slate-800/80 py-1.5 px-1">
+                      <div class="text-[10px] text-slate-400">RPM</div>
+                      <div class="font-mono font-semibold text-slate-200">${perRpm.toLocaleString()}</div>
+                    </div>
+                    <div class="rounded bg-surface/90 border border-slate-800/80 py-1.5 px-1" title="${perTpm.toLocaleString()} TPM">
+                      <div class="text-[10px] text-slate-400">TPM</div>
+                      <div class="font-mono font-semibold text-slate-200">${formatCompactNumber(perTpm)}</div>
+                    </div>
+                    <div class="rounded bg-surface/90 border border-slate-800/80 py-1.5 px-1" title="${perRpd.toLocaleString()} RPD">
+                      <div class="text-[10px] text-slate-400">RPD</div>
+                      <div class="font-mono font-semibold text-slate-200">${perRpd.toLocaleString()}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="rounded-lg border border-cyan-500/25 bg-cyan-500/5 p-3 space-y-2">
+                  <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-cyan-400">
+                    <span>Total Pool Capacity</span>
+                    <span class="font-mono font-semibold text-cyan-300">×${keyCount} Keys</span>
+                  </div>
+                  <div class="grid grid-cols-3 gap-1.5 text-center">
+                    <div class="rounded bg-card/80 border border-cyan-500/20 py-1.5 px-1" title="Live: ${currentRpm} / ${poolRpm.toLocaleString()} RPM">
+                      <div class="text-[10px] text-cyan-400/80">RPM</div>
+                      <div class="font-mono font-bold text-cyan-300">${poolRpm.toLocaleString()}</div>
+                    </div>
+                    <div class="rounded bg-card/80 border border-cyan-500/20 py-1.5 px-1" title="${poolTpm.toLocaleString()} TPM total">
+                      <div class="text-[10px] text-cyan-400/80">TPM</div>
+                      <div class="font-mono font-bold text-cyan-300">${formatCompactNumber(poolTpm)}</div>
+                    </div>
+                    <div class="rounded bg-card/80 border border-cyan-500/20 py-1.5 px-1" title="Today: ${todayUsed.toLocaleString()} / ${poolRpd.toLocaleString()} RPD">
+                      <div class="text-[10px] text-cyan-400/80">RPD</div>
+                      <div class="font-mono font-bold text-cyan-300">${poolRpd.toLocaleString()}</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Live Pool Consumption Bar -->
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>Live RPM: <span class="text-cyan-300">${currentRpm}</span> / ${poolRpm.toLocaleString()}</span>
+                  <span>Today RPD: <span class="text-emerald-300">${todayUsed.toLocaleString()}</span> / ${poolRpd.toLocaleString()} (${rpdPct}%)</span>
+                </div>
+                <div class="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                  <div class="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all" style="width: ${rpdPct}%"></div>
+                </div>
+              </div>
+
+              <div class="rounded-lg border border-slate-800/70 bg-bg/60 px-3 py-2 text-xs leading-relaxed text-slate-300">
+                ${escapeHtml(m.khmer_recommendation || 'មិនទាន់មានការណែនាំជាភាសាខ្មែរ')}
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    function renderVirtualKeys(vkeys) {
+      const tbody = document.getElementById('vkeys-tbody');
+      if (!vkeys.length) {
+        tbody.innerHTML =
+          '<tr><td colspan="5" class="py-5 text-center text-slate-500">No virtual keys created.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = vkeys
+        .map((vk) => {
+          const isShown = revealedVKeys.has(vk.id);
+          const displayToken = isShown
+            ? vk.virtual_key
+            : `${vk.virtual_key.slice(0, 10)}••••${vk.virtual_key.slice(-4)}`;
+          return `
+            <tr class="hover:bg-slate-800/30">
+              <td class="py-2.5 px-2 font-medium text-white">${escapeHtml(vk.project_name)}</td>
+              <td class="py-2.5 px-2 font-mono text-[11px] text-cyan-300">
+                <div class="flex items-center gap-1.5">
+                  <span class="truncate max-w-[170px]">${escapeHtml(displayToken)}</span>
+                  <button onclick="toggleRevealVK(${vk.id})" class="text-[10px] text-slate-400 hover:text-white underline cursor-pointer">
+                    ${isShown ? 'Hide' : 'Show'}
+                  </button>
+                  <button onclick="copyText('${escapeHtml(vk.virtual_key)}', 'Virtual Key')" class="text-[10px] text-cyan-400 hover:text-cyan-300 underline cursor-pointer">
+                    Copy
+                  </button>
+                </div>
+              </td>
+              <td class="py-2.5 px-2 font-mono text-slate-300">${vk.today_requests} / ${vk.total_requests}</td>
+              <td class="py-2.5 px-2">
+                <span class="rounded-full px-2 py-0.5 text-[10px] font-medium ${vk.is_active ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-700 text-slate-400'}">
+                  ${vk.is_active ? 'Active' : 'Revoked'}
+                </span>
+              </td>
+              <td class="py-2.5 px-2 text-right">
+                <div class="inline-flex gap-1">
+                  <button onclick="toggleVK(${vk.id})" class="rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800 cursor-pointer">
+                    ${vk.is_active ? 'Disable' : 'Enable'}
+                  </button>
+                  <button onclick="deleteVK(${vk.id}, '${escapeHtml(vk.project_name)}')" class="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] text-rose-300 hover:bg-rose-500/20 cursor-pointer">
+                    Delete
+                  </button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    function renderLogsTable(logs) {
+      const tbody = document.getElementById('logs-tbody');
+      if (!logs.length) {
+        tbody.innerHTML =
+          '<tr><td colspan="8" class="py-6 text-center text-slate-500">No requests recorded yet.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = logs
+        .map((log) => {
+          const dt = new Date(log.timestamp);
+          const timeStr = isNaN(dt.getTime()) ? log.timestamp : dt.toLocaleTimeString();
+          const protoBadge =
+            log.protocol === 'OpenAI'
+              ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+              : 'bg-violet-500/15 text-violet-300 border-violet-500/30';
+
+          let statusBadge = 'bg-slate-700 text-slate-200';
+          if (log.status_code >= 200 && log.status_code < 300) {
+            statusBadge = 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+          } else if (log.status_code === 429 || log.status_code === 503) {
+            statusBadge = 'bg-amber-500/15 text-amber-300 border border-amber-500/30';
+          } else {
+            statusBadge = 'bg-rose-500/15 text-rose-300 border border-rose-500/30';
+          }
+
+          return `
+            <tr class="hover:bg-slate-800/30 transition">
+              <td class="py-2.5 px-2.5 font-mono text-slate-400 whitespace-nowrap" title="${escapeHtml(log.timestamp)}">${escapeHtml(timeStr)}</td>
+              <td class="py-2.5 px-2.5 font-medium text-slate-200">${escapeHtml(log.virtual_key_name)}</td>
+              <td class="py-2.5 px-2.5">
+                <span class="rounded border px-2 py-0.5 text-[10px] font-medium ${protoBadge}">${escapeHtml(log.protocol)}</span>
+                ${log.is_stream ? '<span class="ml-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400 font-mono">SSE</span>' : ''}
+              </td>
+              <td class="py-2.5 px-2.5 text-slate-200">${escapeHtml(log.account_label)}</td>
+              <td class="py-2.5 px-2.5 font-mono text-cyan-300">${escapeHtml(log.model)}</td>
+              <td class="py-2.5 px-2.5"><span class="rounded px-2 py-0.5 font-mono font-semibold ${statusBadge}">${log.status_code}</span></td>
+              <td class="py-2.5 px-2.5 font-mono text-slate-300">${log.latency_ms} ms</td>
+              <td class="py-2.5 px-2.5 font-mono text-[11px] text-slate-400 max-w-md truncate" title="${escapeHtml(log.failover_trace)}">${escapeHtml(log.failover_trace)}</td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    // ------------------------------------------------------------------
+    // Vault Actions
+    // ------------------------------------------------------------------
+    document.getElementById('add-key-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('add-key-btn');
+      const label = document.getElementById('key-label').value.trim();
+      const apiKey = document.getElementById('key-secret').value.trim();
+      btn.disabled = true;
+      btn.textContent = 'Verifying...';
+      try {
+        const res = await apiFetch('/api/admin/keys/verify-and-add', {
+          method: 'POST',
+          body: JSON.stringify({ label, api_key: apiKey }),
+        });
+        document.getElementById('key-label').value = '';
+        document.getElementById('key-secret').value = '';
+        showToast(`Verified & added '${res.key.label}' (${res.models_found} models accessible)`, 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Verify & Add';
+      }
+    });
+
+    async function toggleKey(id) {
+      try {
+        await apiFetch(`/api/admin/keys/${id}/toggle`, { method: 'POST' });
+        showToast('Key status updated', 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    async function resetCooldown(id) {
+      try {
+        const res = await apiFetch(`/api/admin/keys/${id}/reset-cooldown`, { method: 'POST' });
+        showToast(`Cleared ${res.cleared} cooldown(s)`, 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    async function deleteKey(id, label) {
+      if (!confirm(`Delete API key '${label}'?`)) return;
+      try {
+        await apiFetch(`/api/admin/keys/${id}`, { method: 'DELETE' });
+        showToast(`Deleted '${label}'`, 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Models Catalog & Google Sync
+    // ------------------------------------------------------------------
+    async function syncModelsFromGoogle() {
+      const btn = document.getElementById('sync-models-btn');
+      btn.disabled = true;
+      btn.textContent = '↻ Syncing...';
+      try {
+        const res = await apiFetch('/api/admin/models/sync', { method: 'POST' });
+        showToast(`Synced ${res.synced_count} models (${res.added_count} new)`, 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '↻ Sync Models from Google';
+      }
+    }
+
+    function openModelModal(modelId) {
+      const modal = document.getElementById('model-modal');
+      const idInput = document.getElementById('m-id');
+      const deleteBtn = document.getElementById('m-delete-btn');
+      if (modelId) {
+        const m = latestModels.find((x) => x.model_id === modelId);
+        if (!m) return;
+        document.getElementById('model-modal-title').textContent = `Edit ${m.model_id}`;
+        document.getElementById('m-mode').value = 'edit';
+        idInput.value = m.model_id;
+        idInput.readOnly = true;
+        document.getElementById('m-name').value = m.display_name;
+        document.getElementById('m-rpm').value = m.rpm_limit;
+        document.getElementById('m-rpd').value = m.rpd_limit;
+        document.getElementById('m-tpm').value = m.tpm_limit;
+        document.getElementById('m-category').value = m.category || 'general';
+        document.getElementById('m-active').checked = Boolean(m.is_active);
+        document.getElementById('m-khmer').value = m.khmer_recommendation || '';
+        deleteBtn.classList.remove('hidden');
+      } else {
+        document.getElementById('model-modal-title').textContent = 'Add Custom Model';
+        document.getElementById('m-mode').value = 'create';
+        idInput.value = '';
+        idInput.readOnly = false;
+        document.getElementById('m-name').value = '';
+        document.getElementById('m-rpm').value = 10;
+        document.getElementById('m-rpd').value = 250;
+        document.getElementById('m-tpm').value = 250000;
+        document.getElementById('m-category').value = 'balanced';
+        document.getElementById('m-active').checked = true;
+        document.getElementById('m-khmer').value = '';
+        deleteBtn.classList.add('hidden');
+      }
+      modal.classList.remove('hidden');
+    }
+
+    function closeModelModal() {
+      document.getElementById('model-modal').classList.add('hidden');
+    }
+
+    document.getElementById('model-modal-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const mode = document.getElementById('m-mode').value;
+      const modelId = document.getElementById('m-id').value.trim();
+      const payload = {
+        model_id: modelId,
+        display_name: document.getElementById('m-name').value.trim(),
+        rpm_limit: Number(document.getElementById('m-rpm').value),
+        rpd_limit: Number(document.getElementById('m-rpd').value),
+        tpm_limit: Number(document.getElementById('m-tpm').value),
+        category: document.getElementById('m-category').value,
+        is_active: document.getElementById('m-active').checked,
+        khmer_recommendation: document.getElementById('m-khmer').value,
+      };
+      try {
+        if (mode === 'edit') {
+          await apiFetch(`/api/admin/models/${encodeURIComponent(modelId)}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          });
+        } else {
+          await apiFetch('/api/admin/models', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+        }
+        closeModelModal();
+        showToast(`Saved model ${modelId}`, 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    async function deleteCurrentModel() {
+      const modelId = document.getElementById('m-id').value.trim();
+      if (!confirm(`Remove model '${modelId}' from catalog?`)) return;
+      try {
+        await apiFetch(`/api/admin/models/${encodeURIComponent(modelId)}`, { method: 'DELETE' });
+        closeModelModal();
+        showToast(`Deleted ${modelId}`, 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Virtual Keys & Settings
+    // ------------------------------------------------------------------
+    function toggleRevealVK(id) {
+      if (revealedVKeys.has(id)) revealedVKeys.delete(id);
+      else revealedVKeys.add(id);
+      fetchStats();
+    }
+
+    document.getElementById('add-vk-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('vk-project-name');
+      const projectName = input.value.trim();
+      if (!projectName) return;
+      try {
+        const res = await apiFetch('/api/admin/virtual-keys', {
+          method: 'POST',
+          body: JSON.stringify({ project_name: projectName }),
+        });
+        input.value = '';
+        revealedVKeys.add(res.virtual_key.id);
+        showToast(`Created virtual key for '${projectName}'`, 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    async function toggleVK(id) {
+      try {
+        await apiFetch(`/api/admin/virtual-keys/${id}/toggle`, { method: 'POST' });
+        showToast('Virtual key updated', 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    async function deleteVK(id, name) {
+      if (!confirm(`Revoke and delete virtual key '${name}'?`)) return;
+      try {
+        await apiFetch(`/api/admin/virtual-keys/${id}`, { method: 'DELETE' });
+        showToast(`Deleted '${name}'`, 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    document.getElementById('settings-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        routing_strategy: document.getElementById('setting-strategy').value,
+        cooldown_seconds: Number(document.getElementById('setting-cooldown').value),
+        max_retries: Number(document.getElementById('setting-retries').value),
+      };
+      try {
+        await apiFetch('/api/admin/settings', {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        showToast('Routing settings saved', 'success');
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    // ------------------------------------------------------------------
+    // Backup / Restore & Password Modals
+    // ------------------------------------------------------------------
+    function openBackupModal() {
+      document.getElementById('backup-modal').classList.remove('hidden');
+    }
+    function closeBackupModal() {
+      document.getElementById('backup-modal').classList.add('hidden');
+    }
+
+    async function exportBackupFile() {
+      const pass = document.getElementById('export-passphrase').value;
+      const qs = pass ? `?passphrase=${encodeURIComponent(pass)}` : '';
+      try {
+        const res = await fetch(`/api/admin/backup/export${qs}`, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(`Export failed (${res.status})`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `gemini-gateway-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('Backup exported successfully', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    document.getElementById('import-backup-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fileInput = document.getElementById('import-file');
+      const pass = document.getElementById('import-passphrase').value;
+      if (!fileInput.files.length) return;
+      try {
+        const text = await fileInput.files[0].text();
+        const parsed = JSON.parse(text);
+        const res = await apiFetch('/api/admin/backup/import', {
+          method: 'POST',
+          body: JSON.stringify({ backup: parsed, passphrase: pass || null }),
+        });
+        closeBackupModal();
+        settingsInitialized = false;
+        showToast(
+          `Restored ${res.restored.api_keys} keys, ${res.restored.models} models, ${res.restored.virtual_keys} virtual keys`,
+          'success'
+        );
+        fetchStats();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    function openPasswordModal() {
+      document.getElementById('password-modal').classList.remove('hidden');
+    }
+    function closePasswordModal() {
+      document.getElementById('password-modal').classList.add('hidden');
+    }
+
+    document.getElementById('password-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const current_password = document.getElementById('pw-current').value;
+      const new_password = document.getElementById('pw-new').value;
+      try {
+        await apiFetch('/api/admin/auth/password', {
+          method: 'POST',
+          body: JSON.stringify({ current_password, new_password }),
+        });
+        document.getElementById('pw-current').value = '';
+        document.getElementById('pw-new').value = '';
+        closePasswordModal();
+        showToast('Admin password updated', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    // Boot
+    checkAuth();
+  </script>
+</body>
+</html>
