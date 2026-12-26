@@ -101,6 +101,52 @@
 
   <!-- Main Dashboard -->
   <div id="dashboard-app" class="hidden max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Portfolio Playground Banner (only visible when DEMO_MODE=true) -->
+    <div id="demo-banner" class="hidden rounded-2xl border border-cyan-500/40 bg-gradient-to-r from-cyan-950/70 via-blue-950/60 to-indigo-950/70 px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 shadow-lg shadow-cyan-950/30">
+      <div class="flex items-start sm:items-center gap-2.5 flex-wrap">
+        <span class="inline-flex items-center gap-1.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-200">
+          🎮 Portfolio Playground
+        </span>
+        <span class="text-xs text-slate-200">
+          Interactive Sandbox — Simulated upstream responses (no real API keys required). Try routing strategies, cooldowns &amp; failover!
+        </span>
+        <a
+          href="https://github.com/Vannak180/gemini-gateway"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-xs font-medium text-cyan-300 hover:text-cyan-200 underline underline-offset-2"
+        >
+          View Source on GitHub ↗
+        </a>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <button
+          onclick="simulateDemo('ok')"
+          class="rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition cursor-pointer"
+        >
+          ▶ Simulate 200 OK
+        </button>
+        <button
+          onclick="simulateDemo('failover_429')"
+          class="rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1.5 text-xs font-semibold text-amber-200 transition cursor-pointer"
+        >
+          ⚡ Simulate 429 Auto-Failover
+        </button>
+        <button
+          onclick="simulateDemo('burst')"
+          class="rounded-lg border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition cursor-pointer"
+        >
+          🚀 Burst ×5
+        </button>
+        <button
+          onclick="simulateDemo('reset')"
+          class="rounded-lg border border-slate-600 bg-slate-800/80 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition cursor-pointer"
+        >
+          ↺ Reset Sandbox
+        </button>
+      </div>
+    </div>
+
     <!-- Header -->
     <header class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-800/80">
       <div class="flex items-center gap-3.5">
@@ -135,12 +181,14 @@
           Backup / Restore
         </button>
         <button
+          id="btn-change-password"
           onclick="openPasswordModal()"
           class="rounded-xl border border-slate-700 bg-card hover:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition cursor-pointer"
         >
           Change Password
         </button>
         <button
+          id="btn-logout"
           onclick="logout()"
           class="rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-300 transition cursor-pointer"
         >
@@ -802,12 +850,33 @@
     }
 
     // ------------------------------------------------------------------
-    // Authentication
+    // Authentication & Portfolio Playground Mode
     // ------------------------------------------------------------------
+    async function simulateDemo(scenario) {
+      try {
+        const res = await apiFetch('/api/admin/demo/simulate', {
+          method: 'POST',
+          body: JSON.stringify({ scenario, model: 'gemini-2.5-flash', protocol: 'OpenAI' }),
+        });
+        if (scenario === 'reset') {
+          settingsInitialized = false;
+        }
+        showToast(res.message || 'Simulation completed', scenario === 'failover_429' ? 'info' : 'success');
+        await fetchStats();
+      } catch (err) {
+        showToast(err.message || 'Simulation failed', 'error');
+      }
+    }
+
     async function checkAuth() {
       try {
         const res = await fetch('/api/admin/auth/status', { credentials: 'same-origin' });
         const data = await res.json();
+        if (data.demo_mode) {
+          document.getElementById('demo-banner').classList.remove('hidden');
+          document.getElementById('btn-change-password').classList.add('hidden');
+          document.getElementById('btn-logout').classList.add('hidden');
+        }
         if (data.authenticated) {
           showDashboard();
         } else {

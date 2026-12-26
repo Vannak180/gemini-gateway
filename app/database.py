@@ -29,13 +29,24 @@ def get_database_url() -> str:
     return (os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or "").strip()
 
 
+def is_demo_mode() -> bool:
+    """Return True when running as a public portfolio playground sandbox."""
+    return os.environ.get("DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
+
+
 def is_postgres() -> bool:
     """Return True when configured to use PostgreSQL (e.g., Neon Postgres)."""
+    if is_demo_mode():
+        return False
     return get_database_url().startswith(("postgres://", "postgresql://"))
 
 
 def resolve_data_dir() -> Path:
     """Resolve persistent data directory lazily from environment or safe local fallback."""
+    if is_demo_mode():
+        path = Path("/tmp/gemini-gateway-demo")
+        path.mkdir(parents=True, exist_ok=True)
+        return path
     env_dir = os.environ.get("DATA_DIR")
     if env_dir:
         path = Path(env_dir)
@@ -521,7 +532,99 @@ def init_db() -> None:
                     (project, f"sk-gw-{secrets.token_urlsafe(24)}", now),
                 )
 
+        # Seed realistic sandbox data in Portfolio Playground mode
+        if is_demo_mode():
+            key_count = int(conn.execute("SELECT COUNT(*) AS cnt FROM api_keys").fetchone()["cnt"])
+            if key_count == 0:
+                now_iso = utc_now_iso()
+                now_ts = time.time()
+                demo_keys = [
+                    ("Account-1 (Primary)", "AIzaSyDemoPrimaryKey0000000001aA", 42, 45, 42, 3),
+                    ("Account-2 (Backup)", "AIzaSyDemoBackupKey00000000002bB", 36, 38, 36, 2),
+                    ("Account-3 (Overflow)", "AIzaSyDemoOverflowKey000000003cC", 21, 23, 21, 2),
+                ]
+                inserted_ids: list[tuple[int, str]] = []
+                for label, raw_key, today_r, total_r, ok_r, rl_r in demo_keys:
+                    cur = conn.execute(
+                        """
+                        INSERT INTO api_keys
+                        (label, encrypted_key, masked_key, key_hash, status, today_requests,
+                         total_requests, success_requests, rate_limit_hits, last_used_at, created_at)
+                        VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)
+                        RETURNING id
+                        """,
+                        (
+                            label,
+                            encrypt_api_key(raw_key),
+                            mask_api_key(raw_key),
+                            hash_api_key(raw_key),
+                            today_r,
+                            total_r,
+                            ok_r,
+                            rl_r,
+                            now_iso,
+                            now_iso,
+                        ),
+                    )
+                    inserted_ids.append((int(cur.fetchone()["id"]), label))
+
+                conn.execute(
+                    "UPDATE settings SET value = '7' WHERE key = 'total_auto_switches'"
+                )
+                conn.execute(
+                    "UPDATE virtual_keys SET today_requests = 64, total_requests = 312, last_used_at = ? WHERE project_name = 'n8n-shorts'",
+                    (now_iso,),
+                )
+                conn.execute(
+                    "UPDATE virtual_keys SET today_requests = 35, total_requests = 184, last_used_at = ? WHERE project_name = 'quickmenu-bot'",
+                    (now_iso,),
+                )
+
+                demo_logs = [
+                    (98, "n8n-shorts", "OpenAI", inserted_ids[0], "gemini-2.5-flash", 200, 214, f"{inserted_ids[0][1]} (200 OK)", 0, 0),
+                    (86, "quickmenu-bot", "Gemini", inserted_ids[1], "gemini-2.5-flash-lite", 200, 148, f"{inserted_ids[1][1]} (200 OK)", 0, 0),
+                    (74, "n8n-shorts", "OpenAI", inserted_ids[1], "gemini-2.5-flash", 200, 392, f"{inserted_ids[0][1]} (429 → Cooldown 60s) → {inserted_ids[1][1]} (200 OK)", 1, 1),
+                    (63, "quickmenu-bot", "OpenAI", inserted_ids[2], "gemini-2.5-pro", 200, 612, f"{inserted_ids[2][1]} (200 OK)", 0, 0),
+                    (52, "n8n-shorts", "Gemini", inserted_ids[0], "gemini-2.0-flash", 200, 189, f"{inserted_ids[0][1]} (200 OK)", 0, 0),
+                    (41, "n8n-shorts", "OpenAI", inserted_ids[2], "gemini-2.5-flash", 200, 441, f"{inserted_ids[1][1]} (429 → Cooldown 60s) → {inserted_ids[2][1]} (200 OK)", 0, 1),
+                    (31, "quickmenu-bot", "OpenAI", inserted_ids[1], "gemini-2.5-flash-lite", 200, 132, f"{inserted_ids[1][1]} (200 OK)", 1, 0),
+                    (22, "n8n-shorts", "Gemini", inserted_ids[0], "gemini-2.5-flash", 200, 226, f"{inserted_ids[0][1]} (200 OK)", 0, 0),
+                    (13, "quickmenu-bot", "OpenAI", inserted_ids[2], "gemini-2.5-flash", 200, 205, f"{inserted_ids[2][1]} (200 OK)", 0, 0),
+                    (5, "n8n-shorts", "OpenAI", inserted_ids[1], "gemini-2.5-flash", 200, 198, f"{inserted_ids[1][1]} (200 OK)", 1, 0),
+                ]
+                for age_s, vk_name, proto, (kid, lbl), model, status_c, lat, trace, is_str, sw in demo_logs:
+                    ts_val = now_ts - age_s
+                    ts_iso = datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    conn.execute(
+                        """
+                        INSERT INTO request_logs
+                        (timestamp, epoch_ts, virtual_key_name, protocol, account_label, key_id, model,
+                         status_code, latency_ms, failover_trace, is_stream, auto_switches)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (ts_iso, ts_val, vk_name, proto, lbl, kid, model, status_c, lat, trace, is_str, sw),
+                    )
+
     _DB_INITIALIZED = True
+
+
+def reset_demo_db() -> None:
+    """Reset the ephemeral Portfolio Playground database back to initial seeded state."""
+    global _DB_INITIALIZED
+    if not is_demo_mode():
+        raise RuntimeError("reset_demo_db() is only allowed when DEMO_MODE=true.")
+    with _INIT_LOCK:
+        with _DB_LOCK:
+            data_dir = resolve_data_dir()
+            for fname in ("gateway.db", "gateway.db-wal", "gateway.db-shm"):
+                fpath = data_dir / fname
+                if fpath.exists():
+                    try:
+                        fpath.unlink()
+                    except OSError:
+                        pass
+            _DB_INITIALIZED = False
+            init_db()
 
 
 def get_setting(key: str, default: str | None = None) -> str | None:

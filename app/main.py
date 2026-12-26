@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import os
+import random
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -140,6 +141,8 @@ def _verify_session_token(token: str | None) -> bool:
 
 def require_admin(request: Request) -> None:
     """FastAPI dependency enforcing valid admin session cookie on /api/admin/* endpoints."""
+    if database.is_demo_mode():
+        return
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not _verify_session_token(token):
         raise HTTPException(status_code=401, detail="Admin authentication required.")
@@ -195,6 +198,12 @@ class SettingsUpdatePayload(BaseModel):
     max_retries: int = Field(ge=1, le=50)
 
 
+class DemoSimulatePayload(BaseModel):
+    scenario: str = Field(default="ok", pattern="^(ok|failover_429|burst|quarantine_401|reset)$")
+    model: str = Field(default="gemini-2.5-flash", min_length=1, max_length=120)
+    protocol: str = Field(default="OpenAI", pattern="^(OpenAI|Gemini)$")
+
+
 # ----------------------------------------------------------------------
 # Health & Static Dashboard
 # ----------------------------------------------------------------------
@@ -220,8 +229,10 @@ async def serve_dashboard() -> FileResponse:
 @app.get("/api/admin/auth/status")
 async def auth_status(request: Request) -> dict[str, bool]:
     """Check whether the caller holds a valid admin session cookie."""
+    if database.is_demo_mode():
+        return {"authenticated": True, "demo_mode": True}
     token = request.cookies.get(SESSION_COOKIE_NAME)
-    return {"authenticated": _verify_session_token(token)}
+    return {"authenticated": _verify_session_token(token), "demo_mode": False}
 
 
 @app.post("/api/admin/auth/login")
@@ -255,6 +266,11 @@ async def auth_change_password(
     payload: ChangePasswordPayload, request: Request, response: Response
 ) -> dict[str, Any]:
     """Change the admin dashboard password from the UI."""
+    if database.is_demo_mode():
+        raise HTTPException(
+            status_code=403,
+            detail="Password changes are disabled in Portfolio Playground mode.",
+        )
     stored_hash = database.get_setting("admin_password_hash") or ""
     if not database.verify_password(payload.current_password, stored_hash):
         raise HTTPException(status_code=400, detail="Current password is incorrect.")
@@ -297,6 +313,14 @@ async def admin_verify_and_add_key(payload: VerifyAddKeyPayload) -> dict[str, An
                 status_code=409,
                 detail=f"Duplicate API key: already registered as '{existing['label']}'.",
             )
+
+    if database.is_demo_mode():
+        try:
+            saved = database.add_api_key(label=label, raw_key=raw_key)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        models_found = len(database.list_models_catalog(active_only=True))
+        return {"ok": True, "key": saved, "models_found": models_found}
 
     # Verify live against Google Gemini /v1beta/models
     verify_url = f"{get_gemini_base_url()}/v1beta/models"
@@ -375,6 +399,36 @@ async def admin_delete_key(key_id: int) -> dict[str, Any]:
 @app.post("/api/admin/models/sync", dependencies=[Depends(require_admin)])
 async def admin_sync_models() -> dict[str, Any]:
     """Dynamically fetch available generateContent models from Google API."""
+    if database.is_demo_mode():
+        existing_ids = {m["model_id"] for m in database.list_models_catalog(active_only=False)}
+        extra_models = [
+            (
+                "gemini-2.5-flash-preview",
+                "Gemini 2.5 Flash Preview",
+                10,
+                250,
+                250_000,
+                "ម៉ូដែលសាកល្បងថ្មីពី Google AI (Simulated Playground Sync)៖ សាកសមសម្រាប់សាកល្បងមុខងារថ្មីៗ។",
+                "balanced",
+            ),
+            (
+                "gemini-2.0-flash-lite",
+                "Gemini 2.0 Flash-Lite",
+                30,
+                1500,
+                1_000_000,
+                "ល្បឿនលឿនបំផុត (Simulated Playground Sync)៖ សាកសមសម្រាប់ Webhook និង Automation បរិមាណច្រើន។",
+                "high-throughput",
+            ),
+        ]
+        added = 0
+        for mid, dname, rpm, rpd, tpm, note, cat in extra_models:
+            if mid not in existing_ids:
+                database.upsert_model(mid, dname, rpm, rpd, tpm, note, cat, is_active=1)
+                added += 1
+        models = database.list_models_catalog(active_only=False)
+        return {"ok": True, "synced_count": len(models), "added_count": added, "models": models}
+
     keys = database.list_api_keys_raw()
     active_key_row = next((k for k in keys if k["status"] == "active"), None)
     if active_key_row is None:
@@ -588,6 +642,111 @@ async def admin_import_backup(
 
     router_engine.load_cooldowns_from_db()
     return {"ok": True, "restored": counts}
+
+
+# ----------------------------------------------------------------------
+# Portfolio Playground Simulation Endpoint (DEMO_MODE only)
+# ----------------------------------------------------------------------
+
+
+def _run_demo_step(scenario: str, model_id: str, protocol: str) -> dict[str, Any]:
+    norm_model = normalize_model_id(model_id)
+    settings = database.get_gateway_settings()
+    strategy = settings["routing_strategy"]
+    cooldown_s = max(1, int(settings["cooldown_seconds"]))
+    vkeys = database.list_virtual_keys()
+    vk = random.choice([v for v in vkeys if v["is_active"]] or vkeys) if vkeys else None
+    vk_name = vk["project_name"] if vk else "playground-demo"
+    if vk:
+        database.record_virtual_key_usage(int(vk["id"]))
+
+    if scenario == "ok":
+        key_row = router_engine.select_next_key(norm_model, strategy, set())
+        if key_row is None:
+            database.log_request(
+                vk_name, protocol, "None", None, norm_model, 503, 18, "No eligible active keys available"
+            )
+            return {"status_code": 503, "trace": "No eligible active keys available"}
+        kid, lbl = int(key_row["id"]), str(key_row["label"])
+        database.record_key_success(kid)
+        trace = f"{lbl} (200 OK)"
+        database.log_request(
+            vk_name, protocol, lbl, kid, norm_model, 200, random.randint(160, 380), trace
+        )
+        return {"status_code": 200, "trace": trace}
+
+    if scenario == "failover_429":
+        k1 = router_engine.select_next_key(norm_model, strategy, set())
+        if k1 is None:
+            database.log_request(
+                vk_name, protocol, "None", None, norm_model, 503, 18, "No eligible active keys available"
+            )
+            return {"status_code": 503, "trace": "No eligible active keys available"}
+        id1, lbl1 = int(k1["id"]), str(k1["label"])
+        router_engine.mark_model_cooldown(id1, norm_model, cooldown_s, "HTTP 429 (Simulated)")
+        database.record_key_rate_limit(id1, "HTTP 429: Simulated quota limit hit")
+        database.increment_auto_switches(1)
+
+        k2 = router_engine.select_next_key(norm_model, strategy, {id1})
+        if k2 is None:
+            trace = f"{lbl1} (429 → Cooldown {cooldown_s}s) → No backup key available"
+            database.log_request(vk_name, protocol, lbl1, id1, norm_model, 429, 210, trace, auto_switches=1)
+            return {"status_code": 429, "trace": trace}
+        id2, lbl2 = int(k2["id"]), str(k2["label"])
+        database.record_key_success(id2)
+        trace = f"{lbl1} (429 → Cooldown {cooldown_s}s) → {lbl2} (200 OK)"
+        database.log_request(
+            vk_name, protocol, lbl2, id2, norm_model, 200, random.randint(310, 560), trace, auto_switches=1
+        )
+        return {"status_code": 200, "trace": trace}
+
+    # quarantine_401
+    k1 = router_engine.select_next_key(norm_model, strategy, set())
+    if k1 is None:
+        return {"status_code": 503, "trace": "No eligible active keys available"}
+    id1, lbl1 = int(k1["id"]), str(k1["label"])
+    database.quarantine_key(id1, "HTTP 401: Simulated invalid API key")
+    database.increment_auto_switches(1)
+    k2 = router_engine.select_next_key(norm_model, strategy, {id1})
+    if k2 is None:
+        trace = f"{lbl1} (401 → Quarantined) → No backup key available"
+        database.log_request(vk_name, protocol, lbl1, id1, norm_model, 401, 180, trace, auto_switches=1)
+        return {"status_code": 401, "trace": trace}
+    id2, lbl2 = int(k2["id"]), str(k2["label"])
+    database.record_key_success(id2)
+    trace = f"{lbl1} (401 → Quarantined) → {lbl2} (200 OK)"
+    database.log_request(
+        vk_name, protocol, lbl2, id2, norm_model, 200, random.randint(290, 510), trace, auto_switches=1
+    )
+    return {"status_code": 200, "trace": trace}
+
+
+@app.post("/api/admin/demo/simulate")
+async def demo_simulate(payload: DemoSimulatePayload) -> dict[str, Any]:
+    """Run interactive simulations when DEMO_MODE=true (disabled in production)."""
+    if not database.is_demo_mode():
+        raise HTTPException(status_code=404, detail="Not found")
+
+    if payload.scenario == "reset":
+        database.reset_demo_db()
+        router_engine.load_cooldowns_from_db()
+        return {"ok": True, "message": "Playground sandbox reset to initial state."}
+
+    if payload.scenario == "burst":
+        results = []
+        for idx in range(5):
+            step_scenario = "failover_429" if idx == 2 else "ok"
+            proto = "OpenAI" if idx % 2 == 0 else "Gemini"
+            results.append(_run_demo_step(step_scenario, payload.model, proto))
+        ok_count = sum(1 for r in results if r["status_code"] == 200)
+        return {
+            "ok": True,
+            "message": f"Burst ×5 complete ({ok_count}/5 returned 200 OK, including 1 simulated 429 failover).",
+            "results": results,
+        }
+
+    result = _run_demo_step(payload.scenario, payload.model, payload.protocol)
+    return {"ok": True, "message": result["trace"], "result": result}
 
 
 # Mount OpenAI & Gemini Native API gateway routes

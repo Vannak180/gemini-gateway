@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, AsyncIterator
 
 import httpx
 
@@ -53,6 +54,54 @@ class UpstreamStreamSession:
     start_perf: float
     failover_trace: list[str]
     auto_switches: int
+
+
+class _MockStreamResponse:
+    """Simulated upstream Gemini streaming response for Portfolio Playground mode."""
+
+    status_code = 200
+
+    def __init__(self, text: str, use_sse: bool = True) -> None:
+        self._text = text
+        self._use_sse = use_sse
+
+    def _build_chunks(self) -> list[dict[str, Any]]:
+        words = self._text.split(" ")
+        chunks: list[dict[str, Any]] = []
+        step = max(1, (len(words) + 2) // 3)
+        for i in range(0, len(words), step):
+            piece = " ".join(words[i : i + step])
+            if i + step < len(words):
+                piece += " "
+            is_last = i + step >= len(words)
+            cand: dict[str, Any] = {"content": {"parts": [{"text": piece}], "role": "model"}}
+            if is_last:
+                cand["finishReason"] = "STOP"
+            chunk: dict[str, Any] = {"candidates": [cand]}
+            if is_last:
+                chunk["usageMetadata"] = {
+                    "promptTokenCount": 14,
+                    "candidatesTokenCount": max(8, len(words)),
+                    "totalTokenCount": 14 + max(8, len(words)),
+                }
+            chunks.append(chunk)
+        return chunks
+
+    async def aiter_lines(self) -> AsyncIterator[str]:
+        for chunk in self._build_chunks():
+            await asyncio.sleep(0.05)
+            yield f"data: {json.dumps(chunk)}"
+
+    async def aiter_bytes(self) -> AsyncIterator[bytes]:
+        for chunk in self._build_chunks():
+            await asyncio.sleep(0.05)
+            if self._use_sse:
+                yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
+            else:
+                yield (json.dumps(chunk) + "\n").encode("utf-8")
+
+    async def aclose(self) -> None:
+        return None
 
 
 class RouterEngine:
@@ -193,6 +242,78 @@ class RouterEngine:
         last_ct = "application/json"
         last_label = "None"
         last_key_id: int | None = None
+
+        if database.is_demo_mode():
+            key_row = self.select_next_key(norm_model, strategy, tried_ids)
+            if key_row is None:
+                latency_ms = int((time.perf_counter() - start_perf) * 1000)
+                trace_str = "No eligible active keys available"
+                database.log_request(
+                    virtual_key_name=virtual_key_name,
+                    protocol=protocol,
+                    account_label="None",
+                    key_id=None,
+                    model=norm_model,
+                    status_code=503,
+                    latency_ms=latency_ms,
+                    failover_trace=trace_str,
+                    is_stream=False,
+                    auto_switches=0,
+                )
+                return UpstreamResult(
+                    status_code=503,
+                    body=last_body,
+                    content_type=last_ct,
+                    account_label="None",
+                    key_id=None,
+                    latency_ms=latency_ms,
+                    failover_trace=trace_str,
+                    auto_switches=0,
+                )
+            key_id = int(key_row["id"])
+            label = str(key_row["label"])
+            database.record_key_success(key_id)
+            trace_str = f"{label} (200 OK • Simulated)"
+            mock_text = (
+                f"[Portfolio Playground] Simulated response routed through {label} "
+                f"for model '{norm_model}' using strategy '{strategy}'."
+            )
+            mock_json = {
+                "candidates": [
+                    {
+                        "content": {"parts": [{"text": mock_text}], "role": "model"},
+                        "finishReason": "STOP",
+                    }
+                ],
+                "usageMetadata": {
+                    "promptTokenCount": 14,
+                    "candidatesTokenCount": 19,
+                    "totalTokenCount": 33,
+                },
+            }
+            latency_ms = max(145, int((time.perf_counter() - start_perf) * 1000))
+            database.log_request(
+                virtual_key_name=virtual_key_name,
+                protocol=protocol,
+                account_label=label,
+                key_id=key_id,
+                model=norm_model,
+                status_code=200,
+                latency_ms=latency_ms,
+                failover_trace=trace_str,
+                is_stream=False,
+                auto_switches=0,
+            )
+            return UpstreamResult(
+                status_code=200,
+                body=json.dumps(mock_json).encode("utf-8"),
+                content_type="application/json",
+                account_label=label,
+                key_id=key_id,
+                latency_ms=latency_ms,
+                failover_trace=trace_str,
+                auto_switches=0,
+            )
 
         for _attempt in range(max_retries):
             key_row = self.select_next_key(norm_model, strategy, tried_ids)
@@ -381,6 +502,38 @@ class RouterEngine:
         last_ct = "application/json"
         last_label = "None"
         last_key_id: int | None = None
+
+        if database.is_demo_mode():
+            key_row = self.select_next_key(norm_model, strategy, tried_ids)
+            if key_row is None:
+                return UpstreamStreamSession(
+                    response=None,
+                    error_status=503,
+                    error_body=last_body,
+                    error_content_type=last_ct,
+                    account_label="None",
+                    key_id=None,
+                    start_perf=start_perf,
+                    failover_trace=["No eligible active keys available"],
+                    auto_switches=0,
+                )
+            key_id = int(key_row["id"])
+            label = str(key_row["label"])
+            mock_text = (
+                f"[Portfolio Playground] Streaming response routed through {label} "
+                f"for model '{norm_model}' using strategy '{strategy}'."
+            )
+            return UpstreamStreamSession(
+                response=_MockStreamResponse(mock_text, use_sse=use_sse),  # type: ignore[arg-type]
+                error_status=None,
+                error_body=b"",
+                error_content_type="",
+                account_label=label,
+                key_id=key_id,
+                start_perf=start_perf,
+                failover_trace=[f"{label} (200 OK • Simulated)"],
+                auto_switches=0,
+            )
 
         for _attempt in range(max_retries):
             key_row = self.select_next_key(norm_model, strategy, tried_ids)
