@@ -461,6 +461,9 @@ def init_db() -> None:
     ddl_statements = _POSTGRES_DDL if is_postgres() else _SQLITE_DDL
 
     with get_conn() as conn:
+        if is_postgres():
+            # Prevent concurrent cold-start workers from racing on CREATE TABLE IF NOT EXISTS
+            conn.execute("SELECT pg_advisory_xact_lock(72839104)")
         for stmt in ddl_statements:
             conn.execute(stmt)
 
