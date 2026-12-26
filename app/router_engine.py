@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import threading
@@ -274,23 +275,54 @@ class RouterEngine:
             label = str(key_row["label"])
             database.record_key_success(key_id)
             trace_str = f"{label} (200 OK • Simulated)"
-            mock_text = (
-                f"[Portfolio Playground] Simulated response routed through {label} "
-                f"for model '{norm_model}' using strategy '{strategy}'."
-            )
-            mock_json = {
-                "candidates": [
-                    {
-                        "content": {"parts": [{"text": mock_text}], "role": "model"},
-                        "finishReason": "STOP",
-                    }
-                ],
-                "usageMetadata": {
-                    "promptTokenCount": 14,
-                    "candidatesTokenCount": 19,
-                    "totalTokenCount": 33,
-                },
-            }
+            modalities = [
+                str(m).upper()
+                for m in ((payload.get("generationConfig") or {}).get("responseModalities") or [])
+            ]
+            if "AUDIO" in modalities:
+                # 0.25s of silent 24kHz 16-bit mono PCM for simulated TTS playground calls
+                pcm_b64 = base64.b64encode(b"\x00\x00" * 6000).decode("ascii")
+                mock_json: dict[str, Any] = {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "inlineData": {
+                                            "mimeType": "audio/L16;codec=pcm;rate=24000",
+                                            "data": pcm_b64,
+                                        }
+                                    }
+                                ],
+                                "role": "model",
+                            },
+                            "finishReason": "STOP",
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 8,
+                        "candidatesTokenCount": 12,
+                        "totalTokenCount": 20,
+                    },
+                }
+            else:
+                mock_text = (
+                    f"[Portfolio Playground] Simulated response routed through {label} "
+                    f"for model '{norm_model}' using strategy '{strategy}'."
+                )
+                mock_json = {
+                    "candidates": [
+                        {
+                            "content": {"parts": [{"text": mock_text}], "role": "model"},
+                            "finishReason": "STOP",
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 14,
+                        "candidatesTokenCount": 19,
+                        "totalTokenCount": 33,
+                    },
+                }
             latency_ms = max(145, int((time.perf_counter() - start_perf) * 1000))
             database.log_request(
                 virtual_key_name=virtual_key_name,

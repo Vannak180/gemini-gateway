@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import re
 import time
 import uuid
+import wave
 from typing import Any, AsyncIterator
 
 import httpx
@@ -16,6 +19,67 @@ from app import database
 from app.router_engine import RouterEngine, normalize_model_id
 
 DATA_URI_RE = re.compile(r"^data:([^;]+);base64,(.+)$", re.DOTALL)
+AUDIO_RATE_RE = re.compile(r"rate=(\d+)", re.IGNORECASE)
+AUDIO_CHANNELS_RE = re.compile(r"channels=(\d+)", re.IGNORECASE)
+
+DEFAULT_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+OPENAI_TTS_MODEL_MAP = {
+    "tts-1": DEFAULT_TTS_MODEL,
+    "tts-1-hd": DEFAULT_TTS_MODEL,
+    "gpt-4o-mini-tts": DEFAULT_TTS_MODEL,
+}
+OPENAI_VOICE_MAP = {
+    "alloy": "Kore",
+    "echo": "Charon",
+    "fable": "Fenrir",
+    "onyx": "Orus",
+    "nova": "Aoede",
+    "shimmer": "Zephyr",
+    "ash": "Puck",
+    "sage": "Leda",
+    "coral": "Leda",
+}
+
+
+def pcm_to_wav(
+    pcm_bytes: bytes,
+    sample_rate: int = 24000,
+    channels: int = 1,
+    sample_width: int = 2,
+) -> bytes:
+    """Wrap raw linear PCM audio bytes in a standard RIFF WAVE container."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(sample_width)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
+
+def _parse_audio_mime(mime_type: str) -> tuple[int, int]:
+    """Extract (sample_rate, channels) from a Gemini audio mimeType string."""
+    rate_match = AUDIO_RATE_RE.search(mime_type or "")
+    chan_match = AUDIO_CHANNELS_RE.search(mime_type or "")
+    sample_rate = int(rate_match.group(1)) if rate_match else 24000
+    channels = int(chan_match.group(1)) if chan_match else 1
+    return sample_rate, channels
+
+
+def _extract_gemini_audio(gemini_json: dict[str, Any]) -> tuple[bytes, str]:
+    """Extract decoded audio bytes and mimeType from a Gemini generateContent JSON response."""
+    candidates = gemini_json.get("candidates") or []
+    for cand in candidates:
+        parts = (cand.get("content") or {}).get("parts") or []
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            inline = part.get("inlineData") or part.get("inline_data")
+            if isinstance(inline, dict) and inline.get("data"):
+                raw_b64 = inline["data"]
+                mime_type = str(inline.get("mimeType") or inline.get("mime_type") or "audio/L16;codec=pcm;rate=24000")
+                return base64.b64decode(raw_b64), mime_type
+    raise ValueError("Gemini response did not contain an audio payload.")
 
 FINISH_REASON_MAP = {
     "STOP": "stop",
@@ -488,6 +552,98 @@ def create_gateway_router(router_engine: RouterEngine, get_http_client: Any) -> 
             sse_generator(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @api.post("/v1/audio/speech")
+    async def openai_audio_speech(request: Request) -> Response:
+        vk = require_virtual_key(request, "OpenAI")
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": {"message": f"Invalid JSON body: {exc}", "type": "invalid_request_error"}},
+            ) from exc
+
+        text_input = str(body.get("input") or "").strip()
+        if not text_input:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": {"message": "Missing or empty required field: 'input'.", "type": "invalid_request_error"}},
+            )
+
+        raw_model = str(body.get("model") or "").strip()
+        norm_model = normalize_model_id(raw_model) if raw_model else DEFAULT_TTS_MODEL
+        if norm_model.lower() in OPENAI_TTS_MODEL_MAP:
+            norm_model = OPENAI_TTS_MODEL_MAP[norm_model.lower()]
+
+        raw_voice = str(body.get("voice") or "Kore").strip()
+        voice_name = OPENAI_VOICE_MAP.get(raw_voice.lower(), raw_voice) or "Kore"
+
+        instructions = str(body.get("instructions") or "").strip()
+        prompt_text = f"{instructions}\n\n{text_input}" if instructions else text_input
+
+        response_format = str(body.get("response_format") or "wav").strip().lower()
+
+        gemini_payload: dict[str, Any] = {
+            "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {
+                            "voiceName": voice_name,
+                        }
+                    }
+                },
+            },
+        }
+
+        database.record_virtual_key_usage(int(vk["id"]))
+        client: httpx.AsyncClient = get_http_client()
+        result = await router_engine.execute_with_failover(
+            client=client,
+            model_id=norm_model,
+            action="generateContent",
+            payload=gemini_payload,
+            protocol="OpenAI",
+            virtual_key_name=vk["project_name"],
+        )
+        if not (200 <= result.status_code < 300):
+            return JSONResponse(
+                _openai_error_from_upstream(result.status_code, result.body),
+                status_code=result.status_code,
+            )
+
+        try:
+            gemini_json = json.loads(result.body.decode("utf-8"))
+            audio_bytes, mime_type = _extract_gemini_audio(gemini_json)
+        except Exception as exc:
+            return JSONResponse(
+                {
+                    "error": {
+                        "message": f"Failed to extract audio from Gemini response: {exc}",
+                        "type": "api_error",
+                        "code": "audio_extraction_error",
+                    }
+                },
+                status_code=502,
+            )
+
+        base_mime = mime_type.split(";")[0].strip().lower()
+        if base_mime in ("audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3", "audio/ogg", "audio/flac"):
+            return Response(content=audio_bytes, status_code=200, media_type=base_mime)
+
+        if response_format == "pcm":
+            return Response(content=audio_bytes, status_code=200, media_type="audio/pcm")
+
+        sample_rate, channels = _parse_audio_mime(mime_type)
+        wav_bytes = pcm_to_wav(audio_bytes, sample_rate=sample_rate, channels=channels, sample_width=2)
+        return Response(
+            content=wav_bytes,
+            status_code=200,
+            media_type="audio/wav",
+            headers={"Content-Disposition": 'inline; filename="speech.wav"'},
         )
 
     # ------------------------------------------------------------------

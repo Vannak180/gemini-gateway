@@ -13,7 +13,7 @@ Try the full dashboard and API endpoints in your browser — **no login and no r
 ## Key Features
 
 - **Dual-Protocol API**
-  - OpenAI-compatible endpoints: `GET /v1/models`, `POST /v1/chat/completions` (including SSE streaming and multimodal image input)
+  - OpenAI-compatible endpoints: `GET /v1/models`, `POST /v1/chat/completions` (including SSE streaming and multimodal image input), and `POST /v1/audio/speech` (TTS via Gemini native audio models, returning `audio/wav` or `audio/pcm`)
   - Gemini Native endpoints: `GET /v1beta/models`, `POST /v1beta/models/{model}:generateContent` and `:streamGenerateContent`
 - **Smart Multi-Key Routing & Failover**
   - Strategies: `round_robin`, `least_used`, and `fill_first`
