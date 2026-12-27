@@ -22,7 +22,12 @@ DATA_URI_RE = re.compile(r"^data:([^;]+);base64,(.+)$", re.DOTALL)
 AUDIO_RATE_RE = re.compile(r"rate=(\d+)", re.IGNORECASE)
 AUDIO_CHANNELS_RE = re.compile(r"channels=(\d+)", re.IGNORECASE)
 
-DEFAULT_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+DEFAULT_TTS_MODEL = "gemini-3.8-flash-lite-tts"
+TTS_MODEL_FALLBACK_CHAIN = [
+    "gemini-3.8-flash-lite-tts",
+    "gemini-3.8-flash-tts",
+    "gemini-3.1-flash-tts-preview",
+]
 OPENAI_TTS_MODEL_MAP = {
     "tts-1": DEFAULT_TTS_MODEL,
     "tts-1-hd": DEFAULT_TTS_MODEL,
@@ -601,14 +606,31 @@ def create_gateway_router(router_engine: RouterEngine, get_http_client: Any) -> 
 
         database.record_virtual_key_usage(int(vk["id"]))
         client: httpx.AsyncClient = get_http_client()
-        result = await router_engine.execute_with_failover(
-            client=client,
-            model_id=norm_model,
-            action="generateContent",
-            payload=gemini_payload,
-            protocol="OpenAI",
-            virtual_key_name=vk["project_name"],
-        )
+
+        candidate_models: list[str] = [norm_model]
+        if "tts" in norm_model.lower():
+            for fallback_model in TTS_MODEL_FALLBACK_CHAIN:
+                if fallback_model not in candidate_models:
+                    candidate_models.append(fallback_model)
+
+        result = None
+        used_model = norm_model
+        for candidate_model in candidate_models:
+            result = await router_engine.execute_with_failover(
+                client=client,
+                model_id=candidate_model,
+                action="generateContent",
+                payload=gemini_payload,
+                protocol="OpenAI",
+                virtual_key_name=vk["project_name"],
+            )
+            used_model = candidate_model
+            if 200 <= result.status_code < 300:
+                break
+            if result.status_code not in (429, 503, 404):
+                break
+
+        assert result is not None
         if not (200 <= result.status_code < 300):
             return JSONResponse(
                 _openai_error_from_upstream(result.status_code, result.body),
@@ -630,12 +652,13 @@ def create_gateway_router(router_engine: RouterEngine, get_http_client: Any) -> 
                 status_code=502,
             )
 
+        model_header = {"X-Gateway-Model-Used": used_model}
         base_mime = mime_type.split(";")[0].strip().lower()
         if base_mime in ("audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3", "audio/ogg", "audio/flac"):
-            return Response(content=audio_bytes, status_code=200, media_type=base_mime)
+            return Response(content=audio_bytes, status_code=200, media_type=base_mime, headers=model_header)
 
         if response_format == "pcm":
-            return Response(content=audio_bytes, status_code=200, media_type="audio/pcm")
+            return Response(content=audio_bytes, status_code=200, media_type="audio/pcm", headers=model_header)
 
         sample_rate, channels = _parse_audio_mime(mime_type)
         wav_bytes = pcm_to_wav(audio_bytes, sample_rate=sample_rate, channels=channels, sample_width=2)
@@ -643,7 +666,7 @@ def create_gateway_router(router_engine: RouterEngine, get_http_client: Any) -> 
             content=wav_bytes,
             status_code=200,
             media_type="audio/wav",
-            headers={"Content-Disposition": 'inline; filename="speech.wav"'},
+            headers={"Content-Disposition": 'inline; filename="speech.wav"', **model_header},
         )
 
     # ------------------------------------------------------------------
